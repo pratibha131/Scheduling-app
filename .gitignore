@@ -1,0 +1,10 @@
+node_modules
+.corepack
+.next
+dist
+.env
+coverage
+*.log
+portable/
+pgdata/
+

@@ -1,0 +1,251 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum MeetingKind {
+  INDIVIDUAL
+  TEAM
+}
+
+enum MeetingStatus {
+  DRAFT
+  SCHEDULING
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+  FAILED
+}
+
+enum AttendeeType {
+  REQUIRED
+  OPTIONAL
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  BUSY
+  TENTATIVE
+  OUT_OF_OFFICE
+  UNKNOWN
+}
+
+enum ResponseStatus {
+  NONE
+  ACCEPTED
+  TENTATIVE
+  DECLINED
+  NOT_RESPONDED
+}
+
+enum ProjectType {
+  VCP
+  DMB
+}
+
+enum NotificationKind {
+  INVITATION
+  REMINDER_24H
+  REMINDER_1H
+  REMINDER_15M
+}
+
+model User {
+  id                String               @id @default(cuid())
+  azureAdId         String               @unique
+  email             String               @unique
+  displayName       String
+  givenName         String?
+  surname           String?
+  department        String?
+  jobTitle          String?
+  photoUrl          String?
+  role              Role                 @default(USER)
+  isActive          Boolean              @default(true)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  refreshTokens     RefreshToken[]
+  organisedMeetings Meeting[]            @relation("MeetingOrganizer")
+  participations    MeetingParticipant[] @relation("ParticipantUser")
+  auditLogs         AuditLog[]
+  notifications     Notification[]
+  availability      AvailabilityCache[]
+}
+
+model RefreshToken {
+  id                  String   @id @default(cuid())
+  userId              String
+  encryptedRefreshToken String
+  encryptedAccessToken String?
+  accessTokenExpiresAt DateTime?
+  scopes              String[]
+  revokedAt           DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+model Project {
+  id          String      @id @default(cuid())
+  name        String
+  code        String      @unique
+  projectType ProjectType
+  isActive    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  meetings    Meeting[]
+}
+
+model Meeting {
+  id                 String               @id @default(cuid())
+  organizerId        String
+  projectId          String?
+  kind               MeetingKind
+  status             MeetingStatus        @default(DRAFT)
+  title              String
+  agenda             String?
+  objective          String?
+  problemToDiscuss   String?
+  description        String?
+  notes              String?
+  startsAt           DateTime
+  endsAt             DateTime
+  timeZone           String               @default("UTC")
+  recurrence         Json?
+  graphEventId       String?              @unique
+  graphICalUId       String?              @unique
+  onlineMeetingId    String?
+  teamsJoinUrl       String?
+  idempotencyKey     String               @unique
+  version            Int                  @default(1)
+  cancelledAt        DateTime?
+  cancellationReason String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  organizer          User                 @relation("MeetingOrganizer", fields: [organizerId], references: [id])
+  project            Project?             @relation(fields: [projectId], references: [id])
+  participants       MeetingParticipant[]
+  attachments        Attachment[]
+  history            MeetingHistory[]
+  notifications      Notification[]
+
+  @@index([organizerId, startsAt])
+  @@index([kind, status, startsAt])
+  @@index([projectId, startsAt])
+}
+
+model MeetingParticipant {
+  id                 String             @id @default(cuid())
+  meetingId          String
+  userId             String?
+  email              String
+  displayName        String?
+  attendeeType       AttendeeType
+  availability       AvailabilityStatus @default(UNKNOWN)
+  responseStatus     ResponseStatus     @default(NOT_RESPONDED)
+  respondedAt        DateTime?
+  graphResponse      String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  meeting            Meeting            @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user               User?              @relation("ParticipantUser", fields: [userId], references: [id])
+
+  @@unique([meetingId, email])
+  @@index([userId, meetingId])
+  @@index([email, meetingId])
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  meetingId   String
+  fileName    String
+  contentType String
+  sizeBytes   Int
+  blobKey     String
+  createdAt   DateTime @default(now())
+  meeting     Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
+
+model AvailabilityCache {
+  id        String             @id @default(cuid())
+  userId    String
+  startsAt  DateTime
+  endsAt    DateTime
+  status    AvailabilityStatus
+  source    String
+  expiresAt DateTime
+  createdAt DateTime           @default(now())
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startsAt, endsAt])
+  @@index([expiresAt])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  meetingId String
+  userId    String?
+  kind      NotificationKind
+  scheduledAt DateTime
+  sentAt    DateTime?
+  failedAt  DateTime?
+  attempts  Int              @default(0)
+  createdAt DateTime         @default(now())
+  meeting   Meeting          @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user      User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([meetingId, kind])
+  @@index([scheduledAt, sentAt])
+}
+
+model MeetingHistory {
+  id        String   @id @default(cuid())
+  meetingId String
+  actorId   String?
+  action    String
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model GraphSubscription {
+  id              String   @id @default(cuid())
+  userId          String
+  graphId         String   @unique
+  resource        String
+  expiresAt       DateTime
+  clientStateHash String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId, expiresAt])
+}
